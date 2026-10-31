@@ -11,6 +11,7 @@ use shared::nats_util;
 use shared::nats_util::NatsArgs;
 use shared::prost::Message;
 use shared::protobuf::ebpf_extractor::connection::connection_event;
+use shared::protobuf::ebpf_extractor::message::message_event::Msg;
 use shared::protobuf::event::Event;
 use shared::tokio::sync::{oneshot, watch};
 use shared::util;
@@ -40,7 +41,10 @@ use crate::heuristics::stale_tip::{StaleTip, StaleTipArgs};
 use crate::heuristics::tx_relay_mismatch::TxRelayMismatch;
 use crate::heuristics::unknown_messages::{UnknownMessages, UnknownMessagesArgs};
 use crate::heuristics::version_time_offset::{VersionTimeOffset, VersionTimeOffsetArgs};
-use crate::heuristics::{connection_event, inbound_message, Context, Heuristic, Peer, Peers};
+use crate::heuristics::{
+    connection_event, inbound_message, network_from_name, peer_infos, Context, Heuristic, Peer,
+    Peers,
+};
 
 /// How often heuristics get to act on time passing without any event.
 const TICK_INTERVAL: Duration = Duration::from_secs(1);
@@ -181,22 +185,43 @@ impl State {
     fn emit(&mut self, alerts: Vec<Alert>, alerter: &impl Alerter) {
         for alert in alerts {
             self.metrics.count(&alert);
+            let mut peer = None;
             if let Some((peer_id, addr)) = alert.flagged_peer() {
                 let kinds = self.flagged.entry(peer_id).or_default();
                 if !kinds.iter().any(|(name, _)| *name == alert.name()) {
                     self.metrics.peer_flagged(alert.name(), peer_id, addr);
                     kinds.push((alert.name(), addr.to_string()));
                 }
+                peer = self.peers.get(&peer_id);
             }
-            alerter.emit(alert);
+            alerter.emit(alert, peer);
         }
     }
 
     /// Remembers the peer an event came from and when we last heard from it.
-    /// Peers are picked up when their connection opens or when they send us
-    /// a message, so a peer is known by the time Bitcoin Core complains
-    /// about it.
+    /// Peers are picked up when their connection opens, when they send us a
+    /// message, or when `getpeerinfo` lists them, so a peer is known by the
+    /// time Bitcoin Core complains about it. A peer `getpeerinfo` lists is
+    /// connected, so it does not go stale while it is silent.
     fn track_peer(&mut self, event: &Event, now: Instant) {
+        if let Some(infos) = peer_infos(event) {
+            for info in &infos.infos {
+                let peer = self
+                    .peers
+                    .entry(u64::from(info.id))
+                    .or_insert_with(|| Peer {
+                        addr: info.address.clone(),
+                        last_seen: now,
+                        user_agent: None,
+                        network: None,
+                    });
+                peer.last_seen = now;
+                if peer.network.is_none() {
+                    peer.network = network_from_name(&info.network);
+                }
+            }
+            return;
+        }
         let conn = match connection_event(event) {
             Some(connection_event::Event::Inbound(c)) => Some(&c.conn),
             Some(connection_event::Event::Outbound(c)) => Some(&c.conn),
@@ -210,8 +235,18 @@ impl State {
         let peer = self.peers.entry(peer_id).or_insert_with(|| Peer {
             addr: addr.clone(),
             last_seen: now,
+            user_agent: None,
+            network: None,
         });
         peer.last_seen = now;
+        if let Some(conn) = conn {
+            peer.network = Some(conn.network);
+        }
+        if let Some(msg) = inbound_message(event) {
+            if let Some(Msg::Version(version)) = &msg.msg {
+                peer.user_agent = Some(version.user_agent.clone());
+            }
+        }
     }
 
     /// Forgets `peer_id` everywhere. If a heuristic had flagged the peer, a
@@ -381,4 +416,61 @@ fn handle_event(event: Event, state: &mut State, alerter: &impl Alerter) {
     }
 
     state.emit(alerts, alerter);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::heuristics::test_util::{message, peer_info, peer_infos_event, version, PEER_ADDR};
+    use crate::heuristics::{NETWORK_ONION, NETWORK_UNROUTABLE};
+    use shared::protobuf::ebpf_extractor::message::Ping;
+
+    #[test]
+    fn the_peer_registry_remembers_the_user_agent() {
+        let args = Args::for_tests("127.0.0.1:4222");
+        let mut state = State::new(&args, metrics::Metrics::new());
+        let now = Instant::now();
+
+        state.track_peer(&message(1, true, "ping", Msg::Ping(Ping { value: 1 })), now);
+        let peer = state.peers.get(&1).expect("peer is tracked");
+        assert_eq!(peer.addr, PEER_ADDR);
+        assert_eq!(peer.user_agent, None);
+
+        state.track_peer(&version(1, true), now);
+        assert_eq!(
+            state.peers.get(&1).unwrap().user_agent.as_deref(),
+            Some("/test/")
+        );
+    }
+
+    #[test]
+    fn the_peer_registry_learns_from_getpeerinfo() {
+        let args = Args::for_tests("127.0.0.1:4222");
+        let mut state = State::new(&args, metrics::Metrics::new());
+        let start = Instant::now();
+
+        // A peer that connected before the tool started: no network known
+        state.track_peer(
+            &message(1, true, "ping", Msg::Ping(Ping { value: 1 })),
+            start,
+        );
+        assert_eq!(state.peers.get(&1).unwrap().network, None);
+
+        let mut known = peer_info(1, "manual", 0.0);
+        known.network = "not_publicly_routable".to_string();
+        let mut unseen = peer_info(2, "inbound", 0.0);
+        unseen.network = "onion".to_string();
+        let later = start + Duration::from_secs(400);
+        state.track_peer(&peer_infos_event(vec![known, unseen]), later);
+
+        let peer = state.peers.get(&1).unwrap();
+        assert_eq!(peer.network, Some(NETWORK_UNROUTABLE));
+        assert_eq!(peer.addr, PEER_ADDR, "the known address is kept");
+        assert_eq!(state.peers.get(&2).unwrap().network, Some(NETWORK_ONION));
+
+        // Both are connected according to getpeerinfo, so neither is stale
+        let mut alerts = Vec::new();
+        state.remove_stale_peers(Duration::from_secs(300), later, &mut alerts);
+        assert_eq!(state.peers.len(), 2);
+    }
 }

@@ -35,6 +35,35 @@ pub mod version_time_offset;
 pub struct Peer {
     pub addr: String,
     pub last_seen: Instant,
+    /// The user agent from the peer's version message, once we saw it.
+    pub user_agent: Option<String>,
+    /// The network Bitcoin Core reported when the connection opened or in
+    /// `getpeerinfo`, as one of the `NETWORK_` constants. Unknown for peers
+    /// connected before the tool started until the first `getpeerinfo`.
+    pub network: Option<u32>,
+}
+
+/// Bitcoin Core's network ids as the ebpf-extractor passes them on with
+/// connection events. Inbound Tor connections arrive from localhost but are
+/// reported as onion, which is how they are told apart from local tools.
+pub const NETWORK_UNROUTABLE: u32 = 0;
+pub const NETWORK_IPV4: u32 = 1;
+pub const NETWORK_IPV6: u32 = 2;
+pub const NETWORK_ONION: u32 = 3;
+pub const NETWORK_I2P: u32 = 4;
+pub const NETWORK_CJDNS: u32 = 5;
+
+/// The `NETWORK_` constant for a network as `getpeerinfo` names it.
+pub fn network_from_name(name: &str) -> Option<u32> {
+    match name {
+        "not_publicly_routable" => Some(NETWORK_UNROUTABLE),
+        "ipv4" => Some(NETWORK_IPV4),
+        "ipv6" => Some(NETWORK_IPV6),
+        "onion" => Some(NETWORK_ONION),
+        "i2p" => Some(NETWORK_I2P),
+        "cjdns" => Some(NETWORK_CJDNS),
+        _ => None,
+    }
 }
 
 /// All peers the tool currently tracks, by Bitcoin Core peer id.
