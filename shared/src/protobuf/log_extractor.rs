@@ -43,13 +43,16 @@ impl fmt::Display for CompactBlockReconstructedLog {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "CompactBlockReconstructed(hash={}, prefilled={}, mempool={}, extra_pool={}, requested_count={}, requested_bytes={})",
+            "CompactBlockReconstructed(hash={}, prefilled={}, mempool={}, extra_pool={}, requested_count={}, requested_bytes={}, prefilled_bytes={:?}, mempool_bytes={:?}, extra_pool_bytes={:?})",
             self.block_hash,
             self.prefilled_txn_count,
             self.mempool_txn_count,
             self.extra_pool_txn_count,
             self.requested_txn_count,
             self.requested_txn_bytes,
+            self.prefilled_txn_bytes,
+            self.mempool_txn_bytes,
+            self.extra_pool_txn_bytes,
         )
     }
 }

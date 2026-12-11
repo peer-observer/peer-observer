@@ -3845,6 +3845,9 @@ async fn test_integration_metrics_compact_block_reconstruction_requested_bytes()
                         extra_pool_txn_count: 0,
                         requested_txn_count: 0,
                         requested_txn_bytes: 777,
+                        prefilled_txn_bytes: Some(250),
+                        mempool_txn_bytes: Some(123456),
+                        extra_pool_txn_bytes: Some(0),
                     },
                 )),
             }))
@@ -3882,6 +3885,9 @@ async fn test_integration_metrics_compact_block_reconstruction_stats() {
                         extra_pool_txn_count: 6,
                         requested_txn_count: 3,
                         requested_txn_bytes: 444,
+                        prefilled_txn_bytes: Some(250),
+                        mempool_txn_bytes: Some(123456),
+                        extra_pool_txn_bytes: Some(1350),
                     },
                 )),
             }))
@@ -3920,6 +3926,9 @@ async fn test_integration_metrics_compact_block_reconstruction_stats() {
                         extra_pool_txn_count: 7,
                         requested_txn_count: 1,
                         requested_txn_bytes: 777,
+                        prefilled_txn_bytes: Some(250),
+                        mempool_txn_bytes: Some(123456),
+                        extra_pool_txn_bytes: Some(1575),
                     },
                 )),
             }))
@@ -4001,6 +4010,9 @@ async fn test_integration_metrics_compact_block_reconstruction_state_cleanup() {
                 extra_pool_txn_count: 0,
                 requested_txn_count: 1,
                 requested_txn_bytes: 777,
+                prefilled_txn_bytes: Some(250),
+                mempool_txn_bytes: Some(123456),
+                extra_pool_txn_bytes: Some(0),
             },
         )),
     }))
@@ -4038,6 +4050,9 @@ async fn test_integration_metrics_compact_block_reconstruction_state_cleanup() {
                 extra_pool_txn_count: 0,
                 requested_txn_count: 1,
                 requested_txn_bytes: 777,
+                prefilled_txn_bytes: Some(250),
+                mempool_txn_bytes: Some(123456),
+                extra_pool_txn_bytes: Some(0),
             },
         )),
     }))
