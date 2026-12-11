@@ -86,8 +86,15 @@ lazy_static! {
     ))
     .unwrap();
 
-    static ref COMPACT_BLOCK_RECONSTRUCTED_REGEX: Regex = Regex::new(&format!(
+    static ref COMPACT_BLOCK_RECONSTRUCTED_V1_REGEX: Regex = Regex::new(&format!(
         r"Successfully reconstructed block ({}) with (\d+) txn prefilled, (\d+) txn from mempool \(incl at least (\d+) from extra pool\) and (\d+) txn \((\d+) bytes\) requested",
+        BLOCK_HASH_PATTERN
+    ))
+    .unwrap();
+
+    /// Format introduced by bitcoin/bitcoin#35724.
+    static ref COMPACT_BLOCK_RECONSTRUCTED_V2_REGEX: Regex = Regex::new(&format!(
+        r"Successfully reconstructed block ({}) with (\d+) txn prefilled \((\d+) bytes\), (\d+) txn from mempool \((\d+) bytes\), (\d+) txn from extrapool \((\d+) bytes\), and (\d+) txn requested \((\d+) bytes\)",
         BLOCK_HASH_PATTERN
     ))
     .unwrap();
@@ -155,7 +162,13 @@ impl LogMatcher for SawNewHeaderLog {
 
 impl LogMatcher for CompactBlockReconstructedLog {
     fn parse_event(line: &str) -> Option<LogEvent> {
-        let caps = COMPACT_BLOCK_RECONSTRUCTED_REGEX.captures(line)?;
+        Self::parse_v2(line).or_else(|| Self::parse_v1(line))
+    }
+}
+
+impl CompactBlockReconstructedLog {
+    fn parse_v1(line: &str) -> Option<LogEvent> {
+        let caps = COMPACT_BLOCK_RECONSTRUCTED_V1_REGEX.captures(line)?;
 
         let block_hash = caps.get(1)?.as_str().to_string();
         let prefilled_txn_count = caps.get(2)?.as_str().parse::<u32>().ok()?;
@@ -171,6 +184,36 @@ impl LogMatcher for CompactBlockReconstructedLog {
                 extra_pool_txn_count,
                 requested_txn_count,
                 requested_txn_bytes,
+                prefilled_txn_bytes: None,
+                mempool_txn_bytes: None,
+                extra_pool_txn_bytes: None,
+            },
+        ))
+    }
+
+    fn parse_v2(line: &str) -> Option<LogEvent> {
+        let caps = COMPACT_BLOCK_RECONSTRUCTED_V2_REGEX.captures(line)?;
+
+        let block_hash = caps.get(1)?.as_str().to_string();
+        let prefilled_txn_count = caps.get(2)?.as_str().parse::<u32>().ok()?;
+        let prefilled_txn_bytes = caps.get(3)?.as_str().parse::<u32>().ok()?;
+        let mempool_txn_count = caps.get(4)?.as_str().parse::<u32>().ok()?;
+        let mempool_txn_bytes = caps.get(5)?.as_str().parse::<u32>().ok()?;
+        let extra_pool_txn_count = caps.get(6)?.as_str().parse::<u32>().ok()?;
+        let extra_pool_txn_bytes = caps.get(7)?.as_str().parse::<u32>().ok()?;
+        let requested_txn_count = caps.get(8)?.as_str().parse::<u32>().ok()?;
+        let requested_txn_bytes = caps.get(9)?.as_str().parse::<u32>().ok()?;
+        Some(LogEvent::CompactBlockReconstructedLog(
+            CompactBlockReconstructedLog {
+                block_hash,
+                prefilled_txn_count,
+                mempool_txn_count,
+                extra_pool_txn_count,
+                requested_txn_count,
+                requested_txn_bytes,
+                prefilled_txn_bytes: Some(prefilled_txn_bytes),
+                mempool_txn_bytes: Some(mempool_txn_bytes),
+                extra_pool_txn_bytes: Some(extra_pool_txn_bytes),
             },
         ))
     }
@@ -738,7 +781,7 @@ mod tests {
     }
 
     #[test]
-    fn test_log_matcher_compact_block_reconstruction() {
+    fn test_log_matcher_compact_block_reconstruction_v1() {
         let log = "2026-04-06T15:02:09.404125Z [cmpctblock] Successfully reconstructed block 00000000000000000001405ace6e6e4abd39fd1e13d1b3434468ba99986b6ad5 with 1 txn prefilled, 2714 txn from mempool (incl at least 2 from extra pool) and 4 txn (886 bytes) requested";
         let log_event = parse_log_event(log);
 
@@ -755,6 +798,35 @@ mod tests {
             assert_eq!(event.extra_pool_txn_count, 2);
             assert_eq!(event.requested_txn_count, 4);
             assert_eq!(event.requested_txn_bytes, 886);
+            assert_eq!(event.prefilled_txn_bytes, None);
+            assert_eq!(event.mempool_txn_bytes, None);
+            assert_eq!(event.extra_pool_txn_bytes, None);
+            return;
+        }
+        panic!("Expected CompactBlockReconstructedLog event");
+    }
+
+    #[test]
+    fn test_log_matcher_compact_block_reconstruction_v2() {
+        let log = "2026-04-06T15:02:09.404125Z [cmpctblock] Successfully reconstructed block 00000000000000000001405ace6e6e4abd39fd1e13d1b3434468ba99986b6ad5 with 1 txn prefilled (250 bytes), 2712 txn from mempool (1012345 bytes), 2 txn from extrapool (450 bytes), and 4 txn requested (886 bytes)";
+        let log_event = parse_log_event(log);
+
+        assert_eq!(log_event.log_timestamp, 1775487729404125);
+        assert_eq!(log_event.category, LogDebugCategory::Cmpctblock as i32);
+
+        if let Some(LogEvent::CompactBlockReconstructedLog(event)) = log_event.log_event {
+            assert_eq!(
+                event.block_hash,
+                "00000000000000000001405ace6e6e4abd39fd1e13d1b3434468ba99986b6ad5"
+            );
+            assert_eq!(event.prefilled_txn_count, 1);
+            assert_eq!(event.mempool_txn_count, 2712);
+            assert_eq!(event.extra_pool_txn_count, 2);
+            assert_eq!(event.requested_txn_count, 4);
+            assert_eq!(event.requested_txn_bytes, 886);
+            assert_eq!(event.prefilled_txn_bytes, Some(250));
+            assert_eq!(event.mempool_txn_bytes, Some(1012345));
+            assert_eq!(event.extra_pool_txn_bytes, Some(450));
             return;
         }
         panic!("Expected CompactBlockReconstructedLog event");

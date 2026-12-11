@@ -85,12 +85,16 @@ message SawNewHeaderLog {
   required bool is_cmpctblock = 4;
 }
 
-// 2026-04-06T15:02:09.404125Z [cmpctblock] Successfully reconstructed block 00000000000000000001405ace6e6e4abd39fd1e13d1b3434468ba99986b6ad5 with 1 txn prefilled, 2714 txn from mempool (incl at least 2 from extra pool) and 4 txn (886 bytes) requested
+// V1: 2026-04-06T15:02:09.404125Z [cmpctblock] Successfully reconstructed block 00000000000000000001405ace6e6e4abd39fd1e13d1b3434468ba99986b6ad5 with 1 txn prefilled, 2714 txn from mempool (incl at least 2 from extra pool) and 4 txn (886 bytes) requested
+// V2: 2026-12-11T10:00:00.000000Z [cmpctblock] Successfully reconstructed block 00000000000000000001405ace6e6e4abd39fd1e13d1b3434468ba99986b6ad5 with 1 txn prefilled (250 bytes), 2712 txn from mempool (1012345 bytes), 2 txn from extrapool (450 bytes), and 4 txn requested (886 bytes)
 message CompactBlockReconstructedLog {
   required string block_hash = 1;
   required uint32 prefilled_txn_count = 2;
-  required uint32 mempool_txn_count = 3;
+  required uint32 mempool_txn_count = 3; // V1 includes the extra pool transactions, V2 does not
   required uint32 extra_pool_txn_count = 4;
   required uint32 requested_txn_count = 5;
   required uint32 requested_txn_bytes = 6;
+  optional uint32 prefilled_txn_bytes = 7; // Only in V2
+  optional uint32 mempool_txn_bytes = 8; // Only in V2
+  optional uint32 extra_pool_txn_bytes = 9; // Only in V2
 }
