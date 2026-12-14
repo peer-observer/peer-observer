@@ -7,6 +7,12 @@ updates:
     open-pull-requests-limit: 5
     allow:
       - dependency-type: "direct"
+    groups:
+      # Both depend on corepc-types and have to be bumped together.
+      corepc:
+        patterns:
+          - "bitcoind"
+          - "corepc-regtest-client"
     ignore:
       - dependency-name: "*"
         update-types:
