@@ -590,7 +590,8 @@ async fn test_shutdown_with_unreachable_nats() {
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
 
-/// Publishes a tx and a block message and returns the archived events.
+/// Publishes a received tx, a received block and a sent cfilter message and
+/// returns the archived events.
 async fn archive_tx_and_block(low_data: bool, tmp_dir: &std::path::Path) -> Vec<Event> {
     setup();
 
@@ -626,15 +627,29 @@ async fn archive_tx_and_block(low_data: bool, tmp_dir: &std::path::Path) -> Vec<
         hash: vec![0x33; 32],
     };
     let events = [
-        Msg::Tx(message::Tx {
-            tx: transaction.clone(),
-        }),
-        Msg::Block(message::Block {
-            header,
-            transactions: vec![transaction],
-        }),
+        (
+            true,
+            Msg::Tx(message::Tx {
+                tx: transaction.clone(),
+            }),
+        ),
+        (
+            true,
+            Msg::Block(message::Block {
+                header,
+                transactions: vec![transaction],
+            }),
+        ),
+        (
+            false,
+            Msg::Cfilter(message::CFilter {
+                filter_type: 0,
+                block_hash: vec![0x33; 32],
+                filter: vec![0xcf; 500],
+            }),
+        ),
     ]
-    .map(|msg| {
+    .map(|(inbound, msg)| {
         Event::new(PeerObserverEvent::EbpfExtractor(Ebpf {
             ebpf_event: Some(ebpf::EbpfEvent::Message(message::MessageEvent {
                 meta: Metadata {
@@ -642,7 +657,7 @@ async fn archive_tx_and_block(low_data: bool, tmp_dir: &std::path::Path) -> Vec<
                     addr: "127.0.0.1:8333".to_string(),
                     conn_type: 1,
                     command: String::new(),
-                    inbound: true,
+                    inbound,
                     size: 0,
                 },
                 msg: Some(msg),
@@ -680,8 +695,11 @@ async fn test_low_data_strips_transaction_raw_and_block_transactions() {
     let tmp_dir = std::env::temp_dir().join("archiver_test_low_data");
     let archived = archive_tx_and_block(true, &tmp_dir).await;
 
-    let [tx_event, block_event] = &archived[..] else {
-        panic!("expected a tx and a block event, got {}", archived.len());
+    let [tx_event, block_event, cfilter_event] = &archived[..] else {
+        panic!(
+            "expected a tx, a block and a cfilter event, got {}",
+            archived.len()
+        );
     };
 
     let Msg::Tx(tx) = msg_of(tx_event) else {
@@ -704,6 +722,19 @@ async fn test_low_data_strips_transaction_raw_and_block_transactions() {
         "block transactions should be removed in low-data mode"
     );
 
+    let Msg::Cfilter(cfilter) = msg_of(cfilter_event) else {
+        panic!("expected a cfilter message");
+    };
+    assert!(
+        cfilter.filter.is_empty(),
+        "the filter of a sent cfilter message should be removed in low-data mode"
+    );
+    assert_eq!(
+        cfilter.block_hash,
+        vec![0x33; 32],
+        "the block hash of the filter should be kept"
+    );
+
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
 
@@ -712,8 +743,11 @@ async fn test_without_low_data_transaction_and_block_data_are_archived() {
     let tmp_dir = std::env::temp_dir().join("archiver_test_full_data");
     let archived = archive_tx_and_block(false, &tmp_dir).await;
 
-    let [tx_event, block_event] = &archived[..] else {
-        panic!("expected a tx and a block event, got {}", archived.len());
+    let [tx_event, block_event, cfilter_event] = &archived[..] else {
+        panic!(
+            "expected a tx, a block and a cfilter event, got {}",
+            archived.len()
+        );
     };
 
     let Msg::Tx(tx) = msg_of(tx_event) else {
@@ -726,6 +760,11 @@ async fn test_without_low_data_transaction_and_block_data_are_archived() {
     };
     assert_eq!(block.transactions.len(), 1);
     assert_eq!(block.transactions[0].raw, Some(vec![0xff; 500]));
+
+    let Msg::Cfilter(cfilter) = msg_of(cfilter_event) else {
+        panic!("expected a cfilter message");
+    };
+    assert_eq!(cfilter.filter, vec![0xcf; 500]);
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
