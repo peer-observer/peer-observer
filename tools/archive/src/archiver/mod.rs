@@ -237,7 +237,8 @@ pub struct Args {
     #[arg(long, default_value_t = 18)]
     pub compression_level: u32,
 
-    /// If passed, don't archive raw transaction data.
+    /// If passed, don't archive raw transaction data and the filters of sent cfilter
+    /// messages.
     /// Requires --messages. Other enabled event filters are archived unchanged.
     /// Transactions keep their txid and wtxid. Blocks keep only their header.
     #[arg(long, requires = "messages")]
@@ -553,7 +554,11 @@ fn rotate(current_file: ArchiveFile, args: &Args) -> std::io::Result<ArchiveFile
 /// Removes the bulk of a P2P message: the raw bytes of transactions and the
 /// transactions of a block. Transactions keep their txid and wtxid, blocks keep
 /// their header, which includes the block hash.
-/// Messages that carry no transaction payloads are left untouched.
+/// A `cfilter` message we sent to a peer keeps its filter type and block hash,
+/// but loses the filter: it is static data that can be recomputed from the
+/// block. A `cfilter` message we received is left untouched, as Bitcoin Core
+/// never requests one.
+/// All other messages are left untouched.
 fn strip_low_data(event: &mut Event) {
     let Some(PeerObserverEvent::EbpfExtractor(ebpf)) = event.peer_observer_event.as_mut() else {
         return;
@@ -561,6 +566,7 @@ fn strip_low_data(event: &mut Event) {
     let Some(ebpf::EbpfEvent::Message(message_event)) = ebpf.ebpf_event.as_mut() else {
         return;
     };
+    let sent = !message_event.meta.inbound;
     let Some(msg) = message_event.msg.as_mut() else {
         return;
     };
@@ -576,6 +582,7 @@ fn strip_low_data(event: &mut Event) {
             .transactions
             .iter_mut()
             .for_each(|prefilled| prefilled.tx.raw = None),
+        Msg::Cfilter(cfilter) if sent => cfilter.filter.clear(),
         _ => (),
     }
 }
@@ -597,7 +604,8 @@ mod tests {
     };
     use shared::protobuf::ebpf_extractor::connection;
     use shared::protobuf::ebpf_extractor::message::{
-        Addr, AddrV2, Block, BlockTxn, CompactBlock, Inv, MessageEvent, Metadata, Ping, Tx, Version,
+        Addr, AddrV2, Block, BlockTxn, CFilter, CompactBlock, Inv, MessageEvent, Metadata, Ping,
+        Tx, Version,
     };
     use shared::protobuf::ebpf_extractor::Ebpf;
 
@@ -632,6 +640,14 @@ mod tests {
     }
 
     fn message_event(msg: Msg) -> Event {
+        message_event_with_direction(msg, true)
+    }
+
+    fn sent_message_event(msg: Msg) -> Event {
+        message_event_with_direction(msg, false)
+    }
+
+    fn message_event_with_direction(msg: Msg, inbound: bool) -> Event {
         Event::new(PeerObserverEvent::EbpfExtractor(Ebpf {
             ebpf_event: Some(ebpf::EbpfEvent::Message(MessageEvent {
                 meta: Metadata {
@@ -639,7 +655,7 @@ mod tests {
                     addr: "127.0.0.1:8333".to_string(),
                     conn_type: 1,
                     command: String::new(),
-                    inbound: true,
+                    inbound,
                     size: 0,
                 },
                 msg: Some(msg),
@@ -900,6 +916,38 @@ mod tests {
         assert_eq!(compact_block.transactions[1].tx.raw, None);
         assert_eq!(compact_block.transactions[1].tx.txid, TXID_2.to_vec());
         assert_eq!(compact_block.transactions[1].tx.wtxid, WTXID_2.to_vec());
+    }
+
+    fn cfilter_msg() -> Msg {
+        Msg::Cfilter(CFilter {
+            filter_type: 0,
+            block_hash: BLOCK_HASH.to_vec(),
+            filter: vec![0xcf; 500],
+        })
+    }
+
+    #[test]
+    fn low_data_strips_sent_cfilter_filter() {
+        let mut event = sent_message_event(cfilter_msg());
+
+        strip_low_data(&mut event);
+
+        let Msg::Cfilter(cfilter) = msg_of(&event) else {
+            panic!("expected a cfilter message");
+        };
+        assert!(cfilter.filter.is_empty());
+        assert_eq!(cfilter.filter_type, 0);
+        assert_eq!(cfilter.block_hash, BLOCK_HASH.to_vec());
+    }
+
+    #[test]
+    fn low_data_leaves_received_cfilter_untouched() {
+        let mut event = message_event(cfilter_msg());
+        let before = event.encode_to_vec();
+
+        strip_low_data(&mut event);
+
+        assert_eq!(event.encode_to_vec(), before);
     }
 
     #[test]

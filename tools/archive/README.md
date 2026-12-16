@@ -39,9 +39,13 @@ event is written. `tx`, `blocktxn`, and prefilled transactions in `cmpctblock` k
 wtxid. `block` messages keep only their header, including the block hash, and drop all block
 transactions.
 
+`cfilter` messages sent to peers keep their filter type and block hash, but their filter is
+emptied. A compact block filter is static: it can be recomputed from its block. Received `cfilter`
+messages are archived unchanged.
+
 Everything else, including all connection, mempool and network metadata, is archived as usual. This
 makes it feasible to collect data over longer periods, at the cost of no longer being able to
-inspect the transactions and blocks themselves. Low-data mode requires `--messages`. It can be
+inspect the transactions, blocks and sent filters themselves. Low-data mode requires `--messages`. It can be
 combined with other event filters, which are archived unchanged.
 
 Archives record the mode in their `ArchiveHeader`: `low_data` is `true` for low-data archives and
@@ -132,7 +136,7 @@ Options:
       --compression-level <COMPRESSION_LEVEL>
           Zstd compression level (0 = no compression, 1-22) [default: 18]
       --low-data
-          If passed, don't archive raw transaction data. Requires --messages. Other enabled event filters are archived unchanged. Transactions keep their txid and wtxid. Blocks keep only their header
+          If passed, don't archive raw transaction data and the filters of sent cfilter messages. Requires --messages. Other enabled event filters are archived unchanged. Transactions keep their txid and wtxid. Blocks keep only their header
       --addr-relay
           If passed, archive address-relay P2P messages (getaddr, addr, addrv2, including empty addrv2). Additive: combines freely with the other event filters
       --connections-with-handshakes
