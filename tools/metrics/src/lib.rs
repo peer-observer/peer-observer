@@ -1294,6 +1294,7 @@ fn handle_connection_event(
             metrics
                 .conn_inbound_current
                 .set(i.existing_connections as i64);
+            metrics.conn_peer_id_max.set(i.conn.peer_id as i64);
         }
         connection_event::Event::Outbound(o) => {
             metrics.conn_outbound.inc();
@@ -1304,6 +1305,7 @@ fn handle_connection_event(
             metrics
                 .conn_outbound_current
                 .set(o.existing_connections as i64);
+            metrics.conn_peer_id_max.set(o.conn.peer_id as i64);
         }
         connection_event::Event::Closed(c) => {
             metrics.conn_closed.inc();
