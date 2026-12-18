@@ -44,9 +44,9 @@ message PeerInfo {
   required uint64   bytes_received          = 14; // The total bytes received
   required int64    connection_time         = 15; // The UNIX epoch time of the connection
   required int64    time_offset             = 16; // The time offset in seconds
-  required double   ping_time               = 17; // The last ping time in milliseconds (ms), if any
-  required double   minimum_ping            = 18; // The minimum observed ping time in milliseconds (ms), if any
-  required double   ping_wait               = 19; // The duration in milliseconds (ms) of an outstanding ping (if non-zero)
+  required double   ping_time               = 17; // The last ping time in seconds, if any
+  required double   minimum_ping            = 18; // The minimum observed ping time in seconds, if any
+  required double   ping_wait               = 19; // The duration in seconds of an outstanding ping (if non-zero)
   required uint32   version                 = 20; // The peer version, such as 70001
   required string   subversion              = 21; // The string version
   required bool     inbound                 = 22; // Inbound (true) or Outbound (false)
