@@ -218,6 +218,11 @@ struct State {
     /// How long a flagged peer must have stayed for its disconnect to be
     /// worth a notice. Crawlers leave in the same second they are flagged.
     disconnect_min_active: Duration,
+    /// Peers whose connection closed recently, and when. Their messages and
+    /// `getpeerinfo` entries can still arrive afterwards: the NATS subjects
+    /// are separate subscriptions with no order between them. Bitcoin Core
+    /// does not reuse peer ids, so anything from them is late.
+    closed: HashMap<u64, Instant>,
     metrics: metrics::Metrics,
 }
 
@@ -229,6 +234,7 @@ impl State {
             flagged: HashMap::new(),
             suspicious: SuspiciousPeer::new(args.suspicious_peer.clone()),
             disconnect_min_active: Duration::from_secs(args.disconnect_min_active_secs),
+            closed: HashMap::new(),
             metrics,
         }
     }
@@ -265,6 +271,9 @@ impl State {
     fn track_peer(&mut self, event: &Event, now: Instant) {
         if let Some(infos) = peer_infos(event) {
             for info in &infos.infos {
+                if self.closed.contains_key(&u64::from(info.id)) {
+                    continue;
+                }
                 let peer = self
                     .peers
                     .entry(u64::from(info.id))
@@ -346,10 +355,31 @@ impl State {
             heuristic.on_tick(&ctx, out);
         }
         self.suspicious.prune(now);
+        self.forget_late_peers(now);
     }
 
-    /// Forgets peers we haven't heard from in `stale_after`.
+    /// Forgets peers that were heard from or flagged again after their
+    /// connection closed, by events that arrived late. They are kept until
+    /// here so a heuristic sees all late messages of a peer together. Without
+    /// this they would stay flagged until they go stale. No disconnect notice
+    /// is due: the peer had already left when it was flagged.
+    fn forget_late_peers(&mut self, now: Instant) {
+        let late: Vec<u64> = self
+            .closed
+            .keys()
+            .filter(|id| self.peers.contains_key(id) || self.flagged.contains_key(id))
+            .copied()
+            .collect();
+        for peer_id in late {
+            self.remove_peer(peer_id, "", now, &mut Vec::new());
+        }
+    }
+
+    /// Forgets peers we haven't heard from in `stale_after`, and closed
+    /// connections old enough that nothing late can arrive for them.
     fn remove_stale_peers(&mut self, stale_after: Duration, now: Instant, out: &mut Vec<Alert>) {
+        self.closed
+            .retain(|_, closed_at| now.duration_since(*closed_at) <= stale_after);
         let stale: Vec<(u64, String)> = self
             .peers
             .iter()
@@ -476,7 +506,18 @@ fn handle_event(event: Event, state: &mut State, alerter: &impl Alerter) {
         heuristic.on_event(&event, &ctx, &mut alerts);
     }
 
+    // A getpeerinfo result can arrive after the close of a peer it still
+    // lists. What it says about that peer is out of date.
+    if peer_infos(&event).is_some() {
+        alerts.retain(|alert| {
+            alert
+                .flagged_peer()
+                .is_none_or(|(peer_id, _)| !state.closed.contains_key(&peer_id))
+        });
+    }
+
     if let Some(connection_event::Event::Closed(closed)) = connection_event(&event) {
+        state.closed.insert(closed.conn.peer_id, now);
         state.remove_peer(closed.conn.peer_id, &closed.conn.addr, now, &mut alerts);
     }
 
@@ -486,8 +527,11 @@ fn handle_event(event: Event, state: &mut State, alerter: &impl Alerter) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::heuristics::test_util::{message, peer_info, peer_infos_event, version, PEER_ADDR};
+    use crate::heuristics::test_util::{
+        closed, message, peer_info, peer_infos_event, version, PEER_ADDR,
+    };
     use crate::heuristics::{NETWORK_ONION, NETWORK_UNROUTABLE};
+    use shared::protobuf::bitcoin_primitives::ConnType;
     use shared::protobuf::ebpf_extractor::message::Ping;
 
     #[test]
@@ -506,6 +550,54 @@ mod tests {
             state.peers.get(&1).unwrap().user_agent.as_deref(),
             Some("/test/")
         );
+    }
+
+    #[test]
+    fn events_arriving_after_the_close_leave_no_peer_behind() {
+        let args = Args::for_tests("127.0.0.1:4222");
+        let mut state = State::new(&args, metrics::Metrics::new());
+        let (alerter, mut rx) = crate::alerter::IntegrationTestAlerter::new();
+        let flagged = |state: &State, kind: &str| {
+            state
+                .metrics
+                .alerts_flagged_peers
+                .with_label_values(&[kind])
+                .get()
+        };
+
+        // The close of a short connection overtakes the peer's messages
+        handle_event(closed(1, ConnType::Inbound, 1), &mut state, &alerter);
+        handle_event(version(1, true), &mut state, &alerter);
+        handle_event(
+            message(1, true, "verack", Msg::Verack(true)),
+            &mut state,
+            &alerter,
+        );
+        handle_event(
+            message(1, true, "wtxidrelay", Msg::Wtxidrelay(true)),
+            &mut state,
+            &alerter,
+        );
+        // A getpeerinfo result from before the close arrives last
+        handle_event(
+            peer_infos_event(vec![peer_info(1, "inbound", 0.0)]),
+            &mut state,
+            &alerter,
+        );
+
+        // The late messages are still judged, together. What the old
+        // getpeerinfo result says about the peer is ignored. The peer is not
+        // kept past the next tick, and no disconnect notice follows.
+        state.tick(Instant::now(), &mut Vec::new());
+        let mut fired = Vec::new();
+        while let Ok(alert) = rx.try_recv() {
+            fired.push(alert.name());
+        }
+        assert_eq!(fired, ["handshake_after_verack"]);
+        assert!(state.peers.is_empty());
+        assert!(state.flagged.is_empty());
+        assert_eq!(flagged(&state, "handshake_after_verack"), 0);
+        assert_eq!(flagged(&state, "tx_spy"), 0);
     }
 
     #[test]
