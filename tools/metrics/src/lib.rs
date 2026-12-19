@@ -464,8 +464,6 @@ fn handle_rpc_event(
             let mut on_tor_exit_list = 0;
             let mut on_linkinglion_list = 0;
             let mut on_pre2026_linkinglion_list = 0;
-            let mut on_bitprojects_list_inbound = 0;
-            let mut on_bitprojects_list_outbound = 0;
 
             // track how many peers have a time offset > 10s and < -10s
             let mut timeoffset_plus10s = 0;
@@ -525,13 +523,6 @@ fn handle_rpc_event(
                 }
                 if util::is_on_pre2026_linkinglion_banlist(&ip) {
                     on_pre2026_linkinglion_list += 1;
-                }
-                if util::belongs_to_bitprojects(&ip) {
-                    if peer.inbound {
-                        on_bitprojects_list_inbound += 1;
-                    } else {
-                        on_bitprojects_list_outbound += 1;
-                    }
                 }
 
                 if peer.addr_rate_limited > 0 {
@@ -653,14 +644,6 @@ fn handle_rpc_event(
             metrics
                 .rpc_peer_info_list_peers_linkinglion_pre2026
                 .set(on_pre2026_linkinglion_list);
-            metrics
-                .rpc_peer_info_list_peers_bitprojects
-                .with_label_values(&[&"inbound"])
-                .set(on_bitprojects_list_inbound);
-            metrics
-                .rpc_peer_info_list_peers_bitprojects
-                .with_label_values(&[&"outbound"])
-                .set(on_bitprojects_list_outbound);
 
             metrics
                 .rpc_peer_info_addr_ratelimited_peers
