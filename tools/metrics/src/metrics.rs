@@ -227,6 +227,7 @@ pub struct Metrics {
     pub conn_inbound_current: IntGauge,
     pub conn_outbound: IntCounter,
     pub conn_outbound_current: IntGauge,
+    pub conn_peer_id_max: IntGauge,
     pub conn_outbound_network: IntCounterVec,
     pub conn_closed_network: IntCounterVec,
     pub conn_closed: IntCounter,
@@ -442,6 +443,7 @@ impl Metrics {
         ig!(conn_inbound_current, "Number of currently open inbound connections.", registry);
         ic!(conn_outbound, "Number of opened outbound connections.", registry);
         ig!(conn_outbound_current, "Number of currently open outbound connections.", registry);
+        ig!(conn_peer_id_max, "Peer id of the most recently opened connection. Peer ids count up from zero, so this is the highest peer id the node has assigned since it started.", registry);
         icv!(conn_outbound_network, "Number of opened outbound connections by network.", [LABEL_CONN_NETWORK], registry);
         icv!(conn_closed_network, "Number of closed connections by network.", [LABEL_CONN_NETWORK], registry);
         ic!(conn_closed, "Number of closed connections.", registry);
@@ -661,6 +663,7 @@ impl Metrics {
             conn_inbound_current,
             conn_outbound,
             conn_outbound_current,
+            conn_peer_id_max,
             conn_outbound_network,
             conn_closed_network,
             conn_closed,
