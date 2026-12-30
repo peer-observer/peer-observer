@@ -1510,6 +1510,7 @@ async fn test_integration_metrics_conn_inbound() {
         peerobserver_conn_inbound 1
         peerobserver_conn_inbound_current 123
         peerobserver_conn_inbound_network{network="2"} 1
+        peerobserver_conn_peer_id_max 7
         "#,
     )
     .await;
@@ -1595,12 +1596,79 @@ async fn test_integration_metrics_conn_outbound() {
         peerobserver_conn_inbound 0
         peerobserver_conn_outbound 1
         peerobserver_conn_outbound_current 321
+        peerobserver_conn_peer_id_max 11
         erobserver_conn_outbound_network{network="3"} 1
         "#,
     )
     .await;
 }
 
+#[tokio::test]
+async fn test_integration_metrics_conn_peer_id_max() {
+    println!(
+        "test that the max peer id follows newly opened connections and drops on a node restart"
+    );
+
+    let inbound = |peer_id: u64| {
+        Event::new(PeerObserverEvent::EbpfExtractor(Ebpf {
+            ebpf_event: Some(ebpf::EbpfEvent::Connection(connection::ConnectionEvent {
+                event: Some(connection::connection_event::Event::Inbound(
+                    InboundConnection {
+                        conn: Connection {
+                            addr: "127.0.0.1:8333".to_string(),
+                            conn_type: 1,
+                            network: 2,
+                            peer_id,
+                        },
+                        existing_connections: 1,
+                    },
+                )),
+            })),
+        }))
+        .unwrap()
+    };
+    let outbound = |peer_id: u64| {
+        Event::new(PeerObserverEvent::EbpfExtractor(Ebpf {
+            ebpf_event: Some(ebpf::EbpfEvent::Connection(connection::ConnectionEvent {
+                event: Some(connection::connection_event::Event::Outbound(
+                    connection::OutboundConnection {
+                        conn: Connection {
+                            addr: "1.1.1.1:48333".to_string(),
+                            conn_type: 2,
+                            network: 3,
+                            peer_id,
+                        },
+                        existing_connections: 1,
+                    },
+                )),
+            })),
+        }))
+        .unwrap()
+    };
+
+    publish_and_check(
+        &[inbound(1000), outbound(1001)],
+        Subject::NetConn,
+        r#"
+        peerobserver_conn_inbound 1
+        peerobserver_conn_outbound 1
+        peerobserver_conn_peer_id_max 1001
+        "#,
+    )
+    .await;
+
+    // peer ids start from zero again when the node restarts
+    publish_and_check(
+        &[inbound(1000), outbound(1001), outbound(0), inbound(1)],
+        Subject::NetConn,
+        r#"
+        peerobserver_conn_inbound 2
+        peerobserver_conn_outbound 2
+        peerobserver_conn_peer_id_max 1
+        "#,
+    )
+    .await;
+}
 #[tokio::test]
 async fn test_integration_metrics_conn_closed() {
     println!("test that the closed connection metrics work");
